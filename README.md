@@ -2,11 +2,30 @@
 
 A C++26 command-line tool that decodes Mars Xlog files into plain-text logs.
 
+## Releases
+
+Choose the archive for your operating system and CPU from [GitHub Releases](https://github.com/Emiya173/XlogDecoder-cpp/releases).
+
+| Operating system | Architecture | Archive |
+| --- | --- | --- |
+| Linux (static musl) | amd64, arm64, riscv64 | `xlog-linux-<arch>-musl.tar.gz` |
+| Windows (UCRT) | amd64 | `xlog-windows-amd64.zip` |
+| macOS 26 or later | arm64 (Apple silicon) | `xlog-darwin-arm64.tar.gz` |
+
+Each archive includes the executable, README, and licenses. `SHA256SUMS` lists the SHA-256 digest for each archive.
+
+Pushing a version tag such as `v1.2.3` triggers the release workflow. Each
+target must build and pass the CLI tests before publication. Tags such as
+`v1.2.3-rc.1` produce prereleases. To test the matrix before tagging, run
+**Multi-architecture release** manually from the Actions tab and download the
+archives from that run.
+
 ## Dependencies
 
 - Xmake and a C++26-capable compiler and standard library (tested with GCC 16.2 and libstdc++)
 - micro-ecc, included as a Git submodule
 - zlib and zstd, managed by Xmake
+- NVIDIA stdexec, pinned and fetched by Xmake for all targets.
 
 ## Build
 
@@ -79,8 +98,9 @@ private_key = <64 hexadecimal digits>
 ## Architecture
 
 The CLI resolves the input paths and optional private key once per invocation.
-Directory mode processes files in parallel. Within each file, the decoder reads
-records in order so it can report gaps in their sequence numbers.
+Directory mode uses NVIDIA stdexec to schedule a parallel batch on a fixed-size
+thread pool. A single `stdexec::sync_wait` joins the batch before reporting file errors. Within each file,
+the decoder reads records in order so it can report gaps in their sequence numbers.
 
 | Module | Responsibility |
 | --- | --- |

@@ -1,10 +1,14 @@
 #include "files.hpp"
 #include "decoder.hpp"
-#include "threadpool.hpp"
 #include <algorithm>
+#include <exception>
+#include <exec/static_thread_pool.hpp>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <stdexec/execution.hpp>
+#include <thread>
+#include <utility>
 
 namespace xlog {
 namespace fs = std::filesystem;
@@ -56,16 +60,27 @@ void decodeFiles(const Options &options) {
       files.push_back(entry.path());
   if (files.empty())
     return;
-  ThreadPool pool(std::min<size_t>(
-      files.size(), std::max(1u, std::thread::hardware_concurrency())));
-  std::vector<std::future<void>> results;
-  for (const auto &path : files)
-    results.push_back(pool.enqueue([path, &options] {
-      auto output = path;
-      output += ".log";
-      decodeFile(path, output, options.privateKey);
-    }));
-  for (auto &result : results)
-    result.get();
+  const auto workers = std::min<std::size_t>(
+      files.size(), std::max(1u, std::thread::hardware_concurrency()));
+  exec::static_thread_pool pool(static_cast<std::uint32_t>(workers));
+
+  // Finish independent files even when decoding one of them fails.
+  std::vector<std::exception_ptr> errors(files.size());
+  auto batch =
+      stdexec::schedule(pool.get_scheduler()) |
+      stdexec::bulk(stdexec::par, files.size(), [&](std::size_t i) noexcept {
+        try {
+          auto output = files[i];
+          output += ".log";
+          decodeFile(files[i], output, options.privateKey);
+        } catch (...) {
+          errors[i] = std::current_exception();
+        }
+      });
+  if (!stdexec::sync_wait(std::move(batch)))
+    throw std::runtime_error("directory decoding stopped");
+  for (const auto &error : errors)
+    if (error)
+      std::rethrow_exception(error);
 }
 } // namespace xlog

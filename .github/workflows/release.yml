@@ -1,0 +1,149 @@
+name: Multi-architecture release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux musl (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64,   alpine_arch: x86_64,  runner: ubuntu-24.04 }
+          - { arch: arm64,   alpine_arch: aarch64, runner: ubuntu-24.04-arm }
+          - { arch: riscv64, alpine_arch: riscv64, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'riscv64'
+        with:
+          platforms: riscv64
+      - name: Build, test and package
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          ALPINE_ARCH: ${{ matrix.alpine_arch }}
+        run: |
+          mkdir -p dist
+          docker run --rm --platform "linux/$TARGET_ARCH" -e TARGET_ARCH -e ALPINE_ARCH \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$GITHUB_WORKSPACE/dist:/dist" \
+            alpine:3.23 sh /src/.github/scripts/build-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xlog-linux-${{ matrix.arch }}-musl
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows (amd64)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-xmake
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-zstd
+      - name: Build Windows executable
+        shell: msys2 {0}
+        run: |
+          xmake f -y -p mingw -a x86_64 --mingw="$(cygpath -m /ucrt64)" -m release --system_deps=y --ldflags=-static
+          xmake
+          xmake install -o stage xlog
+          objdump -p stage/bin/xlog.exe > imports.txt
+          if grep -Ei 'DLL Name:.*(libstdc\+\+|libgcc|winpthread|zstd|zlib|msys-)' imports.txt; then
+            echo "Unexpected runtime DLL dependency" >&2
+            exit 1
+          fi
+      - name: Test and package
+        shell: pwsh
+        run: |
+          python tests/test_cli.py stage/bin/xlog.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path package, dist | Out-Null
+          Copy-Item stage/bin/xlog.exe, README.md, LICENSE -Destination package
+          Copy-Item micro-ecc/LICENSE.txt package/LICENSE.micro-ecc
+          Copy-Item licenses/stdexec.txt package/LICENSE.stdexec
+          Compress-Archive -Path package/* -DestinationPath dist/xlog-windows-amd64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xlog-windows-amd64
+          path: dist/xlog-windows-amd64.zip
+          if-no-files-found: error
+
+  darwin:
+    name: macOS (arm64)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build, test and package
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '26.0'
+        run: |
+          brew install xmake zstd
+          zstd_prefix=$(brew --prefix zstd)
+          mkdir static-libs
+          ln -s "$zstd_prefix/lib/libzstd.a" static-libs/libzstd.a
+          xmake f -y -p macosx -a arm64 -m release --target_minver=26.0 --system_deps=y \
+            --includedirs="$zstd_prefix/include" --linkdirs="$PWD/static-libs"
+          xmake
+          xmake install -o stage xlog
+          lipo -verify_arch arm64 stage/bin/xlog
+          otool -L stage/bin/xlog > libraries.txt
+          awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print; exit 1 }' libraries.txt
+          python3 tests/test_cli.py stage/bin/xlog
+          mkdir package dist
+          cp stage/bin/xlog README.md LICENSE package/
+          cp micro-ecc/LICENSE.txt package/LICENSE.micro-ecc
+          cp licenses/stdexec.txt package/LICENSE.stdexec
+          tar -czf dist/xlog-darwin-arm64.tar.gz -C package .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xlog-darwin-arm64
+          path: dist/xlog-darwin-arm64.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [linux, windows, darwin]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: xlog-*
+          path: dist
+          merge-multiple: true
+      - name: Publish tested archives
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          archives=(xlog-linux-{amd64,arm64,riscv64}-musl.tar.gz xlog-windows-amd64.zip xlog-darwin-arm64.tar.gz)
+          sha256sum -- "${archives[@]}" > SHA256SUMS
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" "${archives[@]}" SHA256SUMS

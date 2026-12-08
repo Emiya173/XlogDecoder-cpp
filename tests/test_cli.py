@@ -101,6 +101,17 @@ class DecoderCLI(unittest.TestCase):
             self.assertEqual((self.root / (path + ".xlog.log")).read_bytes(), TEXT)
         self.assertFalse((logs / "nested/c.xlog.log").exists())
 
+    def test_directory_finishes_other_files_after_error(self):
+        (self.root / "encrypted.xlog").write_bytes(record(7))
+        (self.root / "encrypted.xlog.log").write_bytes(b"previous output")
+        for i in range(16):
+            (self.root / f"{i}.xlog").write_bytes(record(9))
+        result = self.invoke(".", ok=False)
+        self.assertIn(b"encrypted.xlog", result.stderr)
+        self.assertEqual((self.root / "encrypted.xlog.log").read_bytes(), b"previous output")
+        for i in range(16):
+            self.assertEqual((self.root / f"{i}.xlog.log").read_bytes(), TEXT)
+
     def test_bad_options(self):
         for key in ("0" * 64, "f" * 64, "1" * 63, "zz" * 32):
             result = self.invoke("--private-key", key, ok=False)
