@@ -4,7 +4,7 @@ A C++26 command-line tool that decodes Mars Xlog files into plain-text logs.
 
 ## Dependencies
 
-- Xmake and Clang with C++26 support
+- Xmake and a C++26-capable compiler and standard library (tested with GCC 16.2 and libstdc++)
 - micro-ecc, included as a Git submodule
 - zlib and zstd, managed by Xmake
 
@@ -16,11 +16,28 @@ cd XlogDecoder-cpp
 xmake
 ```
 
-To decode encrypted logs, set `PRIV_KEY` in [`src/main.cpp`](src/main.cpp) to the 64-character hexadecimal secp256k1 private key that matches the public key configured in the application that wrote the logs. Then rebuild with `xmake`. For unencrypted logs, leave `PRIV_KEY` empty.
+### Linux with musl
+
+On Alpine Linux, install Xmake, a C++26 compiler, and the development packages
+for zlib and zstd. Build against the installed libraries with these commands.
+
+```bash
+xmake f --system_deps=y
+xmake
+```
+
+To cross-compile a static x86_64 binary, use a musl C/C++ toolchain with
+musl-built `libz.a`, `libzstd.a`, and their headers in its search paths.
+Set the bin directory and prefix to match your toolchain.
+
+```bash
+xmake f -p cross -a x86_64 --bin=/opt/musl/bin --cross=x86_64-linux-musl- --system_deps=y --ldflags=-static
+xmake
+```
 
 ## Usage
 
-Xmake builds an executable named `main` under `build/<platform>/<architecture>/<mode>/`. Rename it to `xlog` and place it on your `PATH` to run the examples below.
+Place the built `xlog` executable from `build/<platform>/<architecture>/<mode>/` on your `PATH`.
 
 ```bash
 # Decode one file to logs/app.xlog.log
@@ -37,3 +54,42 @@ xlog
 ```
 
 Directory mode scans for files ending in `.xlog` and writes a `.xlog.log` file alongside each decoded input. Existing output files at the same paths are overwritten.
+
+### Encrypted logs
+
+Supply the secp256k1 private key that matches the public key used by the
+application writing the logs. Unencrypted logs can be decoded without a key.
+
+```bash
+xlog --config xlog.conf logs/
+xlog --private-key "$XLOG_KEY" logs/app.xlog
+```
+
+Create `xlog.conf` with the following setting, replacing the placeholder with
+your 64-digit hexadecimal key. Blank lines and lines beginning with `#` are
+allowed. Configuration is loaded only when `--config` is supplied. If both
+options are given, `--private-key` overrides the key in the configuration file.
+Use a config file with restricted read permissions to keep the key out of the
+process argument list.
+
+```ini
+private_key = <64 hexadecimal digits>
+```
+
+## Architecture
+
+The CLI resolves the input paths and optional private key once per invocation.
+Directory mode processes files in parallel. Within each file, the decoder reads
+records in order so it can report gaps in their sequence numbers.
+
+| Module | Responsibility |
+| --- | --- |
+| [options.cpp](src/options.cpp) | Parses command-line arguments, reads the configuration file, and validates the private key. |
+| [files.cpp](src/files.cpp) | Reads input files, schedules directory entries on the thread pool, and writes each decoded buffer to disk. |
+| [decoder.cpp](src/decoder.cpp) | Finds record boundaries, checks payload lengths, and selects the decoding steps for each record format. |
+| [crypto.cpp](src/crypto.cpp) | Uses the record's public key and the configured private key to derive a shared secret with micro-ecc, then decrypts TEA blocks. |
+| [compression.cpp](src/compression.cpp) | Expands raw DEFLATE and Zstandard payloads with zlib and zstd. |
+
+The record decoder accepts a read-only byte span and an optional key. To add a
+record format, extend the format handling in `decoder.cpp` and add a sample to
+[the CLI regression tests](tests/test_cli.py).
