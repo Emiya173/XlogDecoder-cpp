@@ -57,6 +57,9 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            git
+            curl
+            mingw-w64-ucrt-x86_64-7zip
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-xmake
             mingw-w64-ucrt-x86_64-zlib
