@@ -13,7 +13,9 @@ work=$(mktemp -d)
 cd "$work"
 cp -R /src/xmake.lua /src/src /src/micro-ecc .
 export XMAKE_ROOT=y
-xmake f -y -m release --system_deps=y --ldflags=-static
+# The distro provides zlib/zstd and xmake.lua defines the pinned stdexec
+# package. Skip cloning the global package index under QEMU.
+xmake f -y -m release --system_deps=y --policies=network.mode:private --ldflags=-static
 xmake -j2
 xmake install -o "$work/stage" xlog
 binary="$work/stage/bin/xlog"
