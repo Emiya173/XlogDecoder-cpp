@@ -2,6 +2,26 @@
 
 A C++26 command-line tool that decodes Mars Xlog files into plain-text logs.
 
+## Usage
+
+Place the built `xlog` executable from `build/<platform>/<architecture>/<mode>/` on your `PATH`.
+
+```bash
+# Decode one file to logs/app.xlog.log
+xlog logs/app.xlog
+
+# Decode one file to a custom output path
+xlog logs/app.xlog logs/decoded.log
+
+# Decode the .xlog files directly inside logs/
+xlog logs/
+
+# Decode the .xlog files directly inside the current directory
+xlog
+```
+
+Directory mode scans for files ending in `.xlog` and writes a `.xlog.log` file alongside each decoded input. Existing output files at the same paths are overwritten.
+
 ## Releases
 
 Choose the archive for your operating system and CPU from [GitHub Releases](https://github.com/Emiya173/XlogDecoder-cpp/releases).
@@ -53,26 +73,6 @@ Set the bin directory and prefix to match your toolchain.
 xmake f -p cross -a x86_64 --bin=/opt/musl/bin --cross=x86_64-linux-musl- --system_deps=y --ldflags=-static
 xmake
 ```
-
-## Usage
-
-Place the built `xlog` executable from `build/<platform>/<architecture>/<mode>/` on your `PATH`.
-
-```bash
-# Decode one file to logs/app.xlog.log
-xlog logs/app.xlog
-
-# Decode one file to a custom output path
-xlog logs/app.xlog logs/decoded.log
-
-# Decode the .xlog files directly inside logs/
-xlog logs/
-
-# Decode the .xlog files directly inside the current directory
-xlog
-```
-
-Directory mode scans for files ending in `.xlog` and writes a `.xlog.log` file alongside each decoded input. Existing output files at the same paths are overwritten.
 
 ### Encrypted logs
 
