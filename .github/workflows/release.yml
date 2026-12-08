@@ -111,7 +111,7 @@ jobs:
             --includedirs="$zstd_prefix/include" --linkdirs="$PWD/static-libs"
           xmake
           xmake install -o stage xlog
-          lipo -verify_arch arm64 stage/bin/xlog
+          lipo stage/bin/xlog -verify_arch arm64
           otool -L stage/bin/xlog > libraries.txt
           awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print; exit 1 }' libraries.txt
           python3 tests/test_cli.py stage/bin/xlog
